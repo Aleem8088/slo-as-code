@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: slo-as-code
+    folder: SLOs
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      # generated/dashboards is mounted here by docker-compose.yml
+      path: /var/lib/grafana/dashboards/slo-as-code

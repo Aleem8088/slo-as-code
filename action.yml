@@ -1,0 +1,63 @@
+name: slo-as-code validate
+description: Validate SLO spec files and, optionally, check that generated Prometheus rules are up to date.
+author: Mohammed Aleemullah
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  paths:
+    description: Space-separated spec files or directories (directories are searched for *.slo.yaml / *.slo.yml).
+    required: false
+    default: "."
+  strict:
+    description: Treat warnings (for example a missing description) as failures.
+    required: false
+    default: "false"
+  generated-dir:
+    description: If set, also fail when the rules/dashboards in this directory do not match the specs.
+    required: false
+    default: ""
+  python-version:
+    description: Python version used to run the tool.
+    required: false
+    default: "3.13"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+        update-environment: false
+      id: python
+
+    - name: Install slo-as-code from this action's checkout
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+      run: |
+        "$PYTHON_BIN" -m venv "$RUNNER_TEMP/slo-as-code-venv"
+        "$RUNNER_TEMP/slo-as-code-venv/bin/pip" install --quiet --disable-pip-version-check "$ACTION_PATH"
+
+    - name: Validate specs
+      shell: bash
+      env:
+        SLO_PATHS: ${{ inputs.paths }}
+        SLO_STRICT: ${{ inputs.strict }}
+      run: |
+        read -r -a paths <<< "$SLO_PATHS"
+        args=(validate --format github)
+        if [ "$SLO_STRICT" = "true" ]; then args+=(--strict); fi
+        "$RUNNER_TEMP/slo-as-code-venv/bin/slo-as-code" "${args[@]}" "${paths[@]}"
+
+    - name: Check generated files are up to date
+      if: inputs.generated-dir != ''
+      shell: bash
+      env:
+        SLO_PATHS: ${{ inputs.paths }}
+        SLO_OUT: ${{ inputs.generated-dir }}
+      run: |
+        read -r -a paths <<< "$SLO_PATHS"
+        "$RUNNER_TEMP/slo-as-code-venv/bin/slo-as-code" generate --check --out "$SLO_OUT" "${paths[@]}"

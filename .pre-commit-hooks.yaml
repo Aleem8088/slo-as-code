@@ -1,0 +1,24 @@
+# Hooks other repositories can use:
+#
+#   - repo: https://github.com/Aleem8088/slo-as-code
+#     rev: <commit sha>   # pin a full commit SHA
+#     hooks:
+#       - id: slo-validate
+#       - id: slo-generate-check
+#         args: [slos/, --out, generated/]
+- id: slo-validate
+  name: validate SLO specs
+  description: Validate *.slo.yaml files against the slo-as-code schema and rules.
+  entry: slo-as-code validate
+  language: python
+  files: \.slo\.ya?ml$
+  require_serial: true
+
+- id: slo-generate-check
+  name: check generated SLO rules are up to date
+  description: Fail if the committed Prometheus rules or dashboards differ from what the specs generate.
+  entry: slo-as-code generate --check
+  language: python
+  files: \.slo\.ya?ml$
+  pass_filenames: false
+  args: [".", "--out", "generated"]
