@@ -1,0 +1,317 @@
+{
+  "$defs": {
+    "Alerting": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra labels on every alert, e.g. team or routing keys.",
+          "title": "Labels",
+          "type": "object"
+        },
+        "annotations": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra annotations, e.g. runbook_url.",
+          "title": "Annotations",
+          "type": "object"
+        },
+        "burn_alerts": {
+          "items": {
+            "$ref": "#/$defs/BurnAlert"
+          },
+          "minItems": 1,
+          "title": "Burn Alerts",
+          "type": "array"
+        },
+        "no_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoDataAlert"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Alert when the SLI's total counter disappears. Set to null to disable."
+        }
+      },
+      "title": "Alerting",
+      "type": "object"
+    },
+    "BurnAlert": {
+      "additionalProperties": false,
+      "properties": {
+        "severity": {
+          "description": "Value of the severity label, e.g. page or ticket.",
+          "title": "Severity",
+          "type": "string"
+        },
+        "for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional Prometheus 'for' duration. Usually unnecessary with a short window.",
+          "title": "For"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/BurnWindow"
+          },
+          "minItems": 1,
+          "title": "Windows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "severity",
+        "windows"
+      ],
+      "title": "BurnAlert",
+      "type": "object"
+    },
+    "BurnWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "long": {
+          "description": "Long window; decides how much budget must burn before alerting.",
+          "title": "Long",
+          "type": "string"
+        },
+        "short": {
+          "description": "Short window; makes the alert stop quickly once the burn stops.",
+          "title": "Short",
+          "type": "string"
+        },
+        "burn_rate": {
+          "description": "Multiple of the sustainable error rate that triggers the alert.",
+          "exclusiveMinimum": 0,
+          "title": "Burn Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "long",
+        "short",
+        "burn_rate"
+      ],
+      "title": "BurnWindow",
+      "type": "object"
+    },
+    "LatencySLI": {
+      "additionalProperties": false,
+      "description": "Share of requests slower than a histogram bucket boundary.",
+      "properties": {
+        "histogram": {
+          "description": "Classic histogram base name, e.g. http_request_duration_seconds.",
+          "title": "Histogram",
+          "type": "string"
+        },
+        "threshold": {
+          "description": "Latency threshold in the histogram's unit. Must be an existing bucket boundary (le).",
+          "exclusiveMinimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "selector": {
+          "default": "",
+          "description": "Label matchers only, e.g. '{job=\"api\",route!=\"/healthz\"}'.",
+          "title": "Selector",
+          "type": "string"
+        }
+      },
+      "required": [
+        "histogram",
+        "threshold"
+      ],
+      "title": "LatencySLI",
+      "type": "object"
+    },
+    "NoDataAlert": {
+      "additionalProperties": false,
+      "properties": {
+        "for": {
+          "default": "30m",
+          "title": "For",
+          "type": "string"
+        },
+        "severity": {
+          "default": "ticket",
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "title": "NoDataAlert",
+      "type": "object"
+    },
+    "RatioSLI": {
+      "additionalProperties": false,
+      "description": "Error ratio from two counters: ``bad/total`` or ``1 - good/total``.",
+      "properties": {
+        "total": {
+          "description": "Counter selector for all events, e.g. http_requests_total{job=\"api\"}.",
+          "title": "Total",
+          "type": "string"
+        },
+        "bad": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Counter selector for failed events. Give bad or good, not both.",
+          "title": "Bad"
+        },
+        "good": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Counter selector for successful events. Give bad or good, not both.",
+          "title": "Good"
+        }
+      },
+      "required": [
+        "total"
+      ],
+      "title": "RatioSLI",
+      "type": "object"
+    },
+    "SLI": {
+      "additionalProperties": false,
+      "properties": {
+        "ratio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RatioSLI"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "latency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LatencySLI"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "SLI",
+      "type": "object"
+    },
+    "SLO": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "objective": {
+          "description": "Target percentage of good events, e.g. 99.9.",
+          "exclusiveMaximum": 100,
+          "exclusiveMinimum": 0,
+          "title": "Objective",
+          "type": "number"
+        },
+        "window": {
+          "default": "30d",
+          "description": "Rolling SLO window.",
+          "title": "Window",
+          "type": "string"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "object"
+        },
+        "sli": {
+          "$ref": "#/$defs/SLI"
+        },
+        "alerting": {
+          "$ref": "#/$defs/Alerting"
+        }
+      },
+      "required": [
+        "name",
+        "objective",
+        "sli"
+      ],
+      "title": "SLO",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "slo-as-code/v1",
+      "title": "Apiversion",
+      "type": "string"
+    },
+    "service": {
+      "title": "Service",
+      "type": "string"
+    },
+    "labels": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Labels added to every recorded series of this service.",
+      "title": "Labels",
+      "type": "object"
+    },
+    "slos": {
+      "items": {
+        "$ref": "#/$defs/SLO"
+      },
+      "minItems": 1,
+      "title": "Slos",
+      "type": "array"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "service",
+    "slos"
+  ],
+  "title": "slo-as-code spec v1",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Aleem8088/slo-as-code/schema/slo-spec.v1.json"
+}
