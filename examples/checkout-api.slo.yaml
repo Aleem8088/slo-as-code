@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../schema/slo-spec.v1.json
+#
+# A synchronous HTTP API on the purchase path. Two SLOs: availability from
+# status codes and latency from a histogram. Both use the default Google SRE
+# workbook burn-rate alerts (tuned for a 30 day window).
+apiVersion: slo-as-code/v1
+service: checkout-api
+labels:
+  team: payments
+slos:
+  - name: availability
+    description: Checkout requests that do not fail with a 5xx.
+    objective: 99.9
+    window: 30d
+    sli:
+      ratio:
+        bad: http_requests_total{service="checkout-api",code=~"5.."}
+        total: http_requests_total{service="checkout-api"}
+    alerting:
+      labels:
+        team: payments
+      annotations:
+        runbook_url: https://runbooks.example.com/checkout-api/availability
+
+  - name: latency
+    description: Checkout requests served in under 300 ms (health checks excluded).
+    objective: 99
+    window: 30d
+    sli:
+      latency:
+        histogram: http_request_duration_seconds
+        threshold: 0.3
+        selector: '{service="checkout-api",route!="/healthz"}'
+    alerting:
+      labels:
+        team: payments
+      annotations:
+        runbook_url: https://runbooks.example.com/checkout-api/latency

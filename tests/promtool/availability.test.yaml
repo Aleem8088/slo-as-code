@@ -1,0 +1,199 @@
+# promtool unit tests for the generated multi-window, multi-burn-rate alerts.
+#   docker run --rm -v "$PWD:/work" -w /work --entrypoint promtool prom/prometheus test rules tests/promtool/*.test.yaml
+#
+# SLO under test: fixture/availability, 99.9% over 30d -> error budget 0.1%.
+#   page   when 1h AND 5m  error ratio > 1.44% (14.4x), or 6h AND 30m > 0.6% (6x)
+#   ticket when 1d AND 2h  error ratio > 0.3%  (3x),    or 3d AND 6h  > 0.1% (1x)
+#
+# Traffic is 60 requests per minute. Series are 1 sample per minute.
+# "0x1440" is 1441 samples of 0, i.e. a clean first day.
+
+rule_files:
+  - generated/rules/fixture.rules.yaml
+
+evaluation_interval: 1m
+
+# promtool rejects unknown top-level keys, so the expected page/ticket labels
+# and annotations are anchored where they first appear (&page, &ticket) and
+# reused with YAML aliases (*page, *ticket) afterwards.
+tests:
+  # 1. Fast burn. After a clean day, 2% of requests fail (about 20x the
+  #    sustainable rate). The page fires once the 1h window crosses 1.44%,
+  #    roughly 44 minutes in. The slow-burn ticket has not fired at that point.
+  - name: fast burn pages within the hour and does not open a ticket yet
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="fixture",code="200"}'
+        values: "0+60x1500"
+      - series: 'http_requests_total{job="fixture",code="500"}'
+        values: "0x1440 1.2+1.2x59"
+    alert_rule_test:
+      - eval_time: 1d
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+      # 30 minutes in: only the 5m window is above 1.44%; the 1h window is at ~1%.
+      - eval_time: 1d30m
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+      # 50 minutes in: 1h window ~1.6%, 5m window ~2% -> page. 1d window ~0.07% -> no ticket.
+      - eval_time: 1d50m
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: &page { severity: page, service: fixture, slo: availability, team: sre }
+            exp_annotations: &page_annotations
+              summary: "fixture availability: error budget burn (page)"
+              description: "Error ratio over 1h and 5m is above 1.44% (14.4x burn rate), or over 6h and 30m is above 0.6% (6x burn rate). Objective 99.9% over 30d."
+
+  # 2. Slow burn. 0.2% of requests fail from the start (2x). That spends the
+  #    whole 30 day budget in 15 days, which deserves a ticket but not a page.
+  - name: slow burn opens a ticket and never pages
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="fixture",code="200"}'
+        values: "0+59.88x1500"
+      - series: 'http_requests_total{job="fixture",code="500"}'
+        values: "0+0.12x1500"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: &ticket { severity: ticket, service: fixture, slo: availability, team: sre }
+            exp_annotations: &ticket_annotations
+              summary: "fixture availability: error budget burn (ticket)"
+              description: "Error ratio over 1d and 2h is above 0.3% (3x burn rate), or over 3d and 6h is above 0.1% (1x burn rate). Objective 99.9% over 30d."
+      - eval_time: 1d
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: *ticket
+            exp_annotations: *ticket_annotations
+
+  # 3. A 7x burn (0.7%) stays under the 1h/5m threshold but crosses the
+  #    6h/30m one, so the page comes from the second window pair.
+  - name: medium burn pages through the 6h/30m windows
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="fixture",code="200"}'
+        values: "0+59.58x200"
+      - series: 'http_requests_total{job="fixture",code="500"}'
+        values: "0+0.42x200"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: *page
+            exp_annotations: *page_annotations
+          - exp_labels: *ticket
+            exp_annotations: *ticket_annotations
+    promql_expr_test:
+      # Ratios carry float noise (0.007000000000000037), so expected values are rounded.
+      - expr: round(slo:sli_error:ratio_rate1h{slo="availability"}, 0.0001) < 0.0144
+        eval_time: 2h
+        exp_samples:
+          - labels: '{service="fixture",slo="availability",team="sre"}'
+            value: 0.007
+
+  # 4. Short full outage: every request fails for 5 minutes after a clean day.
+  #    The page fires during the outage and clears once the spike has left
+  #    both short windows (5m and 30m), instead of paging for another hour.
+  #    300 failed requests are ~12% of the monthly budget, so the ticket stays.
+  - name: short outage pages, then the page clears while the ticket stays
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="fixture",code="200"}'
+        values: "0+60x1440 86400x4 86460+60x100"
+      - series: 'http_requests_total{job="fixture",code="500"}'
+        values: "0x1440 60+60x4 300x100"
+    alert_rule_test:
+      - eval_time: 1d5m
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: *page
+            exp_annotations: *page_annotations
+          - exp_labels: *ticket
+            exp_annotations: *ticket_annotations
+      # 15 minutes after the outage: 5m window is clean, but the 30m window
+      # still holds the spike and the 6h window is above 0.6%, so still paging.
+      - eval_time: 1d20m
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: *page
+            exp_annotations: *page_annotations
+          - exp_labels: *ticket
+            exp_annotations: *ticket_annotations
+      # 35 minutes after: both short windows are clean -> page resolved.
+      - eval_time: 1d40m
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: *ticket
+            exp_annotations: *ticket_annotations
+
+  # 5. Healthy: 0.05% errors (0.5x) for a day. Nothing should ever fire.
+  - name: healthy service at half the budget never alerts
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="fixture",code="200"}'
+        values: "0+59.97x1440"
+      - series: 'http_requests_total{job="fixture",code="500"}'
+        values: "0+0.03x1440"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 6h
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 1d
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+    promql_expr_test:
+      # Half the budget spent at a steady 0.5x burn.
+      - expr: round(slo:error_budget_remaining:ratio{slo="availability"}, 0.0001)
+        eval_time: 1d
+        exp_samples:
+          - labels: '{service="fixture",slo="availability",team="sre"}'
+            value: 0.5
+
+  # 6. A healthy service often has no 5xx series at all. The error ratio must
+  #    read 0 (not "no data") so dashboards and budget math keep working.
+  - name: missing bad-counter series means zero errors, not no data
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="fixture",code="200"}'
+        values: "0+60x120"
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate1h{slo="availability"}
+        eval_time: 1h
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate1h{service="fixture",slo="availability",team="sre"}'
+            value: 0
+      - expr: slo:error_budget_remaining:ratio{slo="availability"}
+        eval_time: 1h
+        exp_samples:
+          - labels: 'slo:error_budget_remaining:ratio{service="fixture",slo="availability",team="sre"}'
+            value: 1
+
+  # 7. If the total counter disappears (renamed metric, broken scrape), the
+  #    burn alerts silently stop working. The no-data alert covers that.
+  - name: SLI with no data raises SLODataMissing after 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'unrelated_metric{job="fixture"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SLODataMissing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SLODataMissing
+        exp_alerts:
+          - exp_labels: { severity: ticket, service: fixture, slo: availability, team: sre }
+            exp_annotations:
+              summary: "fixture availability: SLI has no data"
+              description: "No series match the SLI's total counter for 30m. Burn-rate alerts cannot fire while this is true."
+          - exp_labels: { severity: ticket, service: fixture, slo: latency, team: sre }
+            exp_annotations:
+              summary: "fixture latency: SLI has no data"
+              description: "No series match the SLI's total counter for 30m. Burn-rate alerts cannot fire while this is true."
+      - eval_time: 40m
+        alertname: ErrorBudgetBurn
+        exp_alerts: []

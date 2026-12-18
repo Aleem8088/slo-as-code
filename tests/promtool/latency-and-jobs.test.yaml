@@ -1,0 +1,112 @@
+# promtool unit tests for the latency (histogram) and good/total SLI forms.
+#
+# fixture/latency: 99% of requests under 300 ms over 30d -> budget 1%.
+#   page when 1h AND 5m share of slow requests > 14.4%, or 6h AND 30m > 6%.
+# fixture/jobs: 99.5% of jobs succeed over 30d -> budget 0.5%.
+#   page when 1h AND 5m failure ratio > 7.2%, or 6h AND 30m > 3%.
+
+rule_files:
+  - generated/rules/fixture.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # 25% of requests become slower than 300 ms after two clean hours.
+  # The le="0.3" bucket grows by 45/min while _count grows by 60/min.
+  - name: latency regression pages
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="fixture"}'
+        values: "0+60x240"
+      - series: 'http_request_duration_seconds_bucket{job="fixture",le="0.3"}'
+        values: "0+60x120 7245+45x119"
+      - series: 'http_request_duration_seconds_bucket{job="fixture",le="+Inf"}'
+        values: "0+60x240"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, service: fixture, slo: latency, team: sre }
+            exp_annotations:
+              summary: "fixture latency: error budget burn (page)"
+              description: "Error ratio over 1h and 5m is above 14.4% (14.4x burn rate), or over 6h and 30m is above 6% (6x burn rate). Objective 99% over 30d."
+          - exp_labels: { severity: ticket, service: fixture, slo: latency, team: sre }
+            exp_annotations:
+              summary: "fixture latency: error budget burn (ticket)"
+              description: "Error ratio over 1d and 2h is above 3% (3x burn rate), or over 3d and 6h is above 1% (1x burn rate). Objective 99% over 30d."
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate5m{slo="latency"}
+        eval_time: 3h
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate5m{service="fixture",slo="latency",team="sre"}'
+            value: 0.25
+
+  # All requests fast: the slow share is exactly 0 and nothing fires.
+  - name: fast requests never alert
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="fixture"}'
+        values: "0+60x240"
+      - series: 'http_request_duration_seconds_bucket{job="fixture",le="0.3"}'
+        values: "0+60x240"
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate1h{slo="latency"}
+        eval_time: 4h
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate1h{service="fixture",slo="latency",team="sre"}'
+            value: 0
+
+  # 10% of jobs fail: 20x the 0.5% budget -> page.
+  - name: failing jobs page through the good/total ratio
+    interval: 1m
+    input_series:
+      - series: 'jobs_total{job="fixture",outcome="ok"}'
+        values: "0+54x120"
+      - series: 'jobs_total{job="fixture",outcome="failed"}'
+        values: "0+6x120"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ErrorBudgetBurn
+        exp_alerts:
+          - exp_labels: { severity: page, service: fixture, slo: jobs, team: sre }
+            exp_annotations:
+              summary: "fixture jobs: error budget burn (page)"
+              description: "Error ratio over 1h and 5m is above 7.2% (14.4x burn rate), or over 6h and 30m is above 3% (6x burn rate). Objective 99.5% over 30d."
+          - exp_labels: { severity: ticket, service: fixture, slo: jobs, team: sre }
+            exp_annotations:
+              summary: "fixture jobs: error budget burn (ticket)"
+              description: "Error ratio over 1d and 2h is above 1.5% (3x burn rate), or over 3d and 6h is above 0.5% (1x burn rate). Objective 99.5% over 30d."
+    promql_expr_test:
+      - expr: round(slo:sli_error:ratio_rate1h{slo="jobs"}, 0.0001)
+        eval_time: 1h
+        exp_samples:
+          - labels: '{service="fixture",slo="jobs",team="sre"}'
+            value: 0.1
+
+  # Design choice: if the "good" series is missing (typo in the selector, or a
+  # latency threshold that is not a real bucket boundary) the SLI is absent,
+  # not 100% errors. A config mistake should not page anyone at 3am.
+  - name: missing good series gives no SLI rather than a false page
+    interval: 1m
+    input_series:
+      - series: 'jobs_total{job="fixture",outcome="failed"}'
+        values: "0+1x120"
+      - series: 'http_request_duration_seconds_count{job="fixture"}'
+        values: "0+60x120"
+      - series: 'http_request_duration_seconds_bucket{job="fixture",le="0.25"}'
+        values: "0+60x120"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ErrorBudgetBurn
+        exp_alerts: []
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate1h{slo=~"jobs|latency"}
+        eval_time: 1h
+        exp_samples: []

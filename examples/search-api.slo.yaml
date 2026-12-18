@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../schema/slo-spec.v1.json
+#
+# A read-heavy API where a slow answer is nearly as bad as an error.
+# Availability counts 5xx and 429 (we shed load ourselves, so 429 is on us).
+apiVersion: slo-as-code/v1
+service: search-api
+labels:
+  team: discovery
+slos:
+  - name: availability
+    description: Search requests that are not 5xx or 429.
+    objective: 99.95
+    sli:
+      ratio:
+        bad: http_requests_total{service="search-api",code=~"5..|429"}
+        total: http_requests_total{service="search-api"}
+    alerting:
+      labels:
+        team: discovery
+
+  - name: latency
+    description: Search requests answered in under 500 ms.
+    objective: 99.5
+    sli:
+      latency:
+        histogram: http_request_duration_seconds
+        threshold: 0.5
+        selector: '{service="search-api"}'
+    alerting:
+      labels:
+        team: discovery

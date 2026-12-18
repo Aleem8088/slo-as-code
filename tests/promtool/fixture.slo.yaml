@@ -1,0 +1,39 @@
+# Spec used only by the promtool unit tests in this directory.
+# Its generated rules live in generated/rules/fixture.rules.yaml and CI checks
+# they are up to date, so the tests always exercise what the generator emits.
+apiVersion: slo-as-code/v1
+service: fixture
+labels:
+  team: sre
+slos:
+  # 99.9% -> error budget 0.1%.
+  # Page thresholds: 14.4x = 1.44% (1h & 5m), 6x = 0.6% (6h & 30m).
+  # Ticket thresholds: 3x = 0.3% (1d & 2h), 1x = 0.1% (3d & 6h).
+  - name: availability
+    description: Requests that are not 5xx.
+    objective: 99.9
+    sli:
+      ratio:
+        bad: http_requests_total{job="fixture",code=~"5.."}
+        total: http_requests_total{job="fixture"}
+
+  # 99% -> error budget 1%. Page at 14.4% slow requests over 1h & 5m.
+  - name: latency
+    description: Requests faster than 300 ms.
+    objective: 99
+    sli:
+      latency:
+        histogram: http_request_duration_seconds
+        threshold: 0.3
+        selector: '{job="fixture"}'
+
+  # "good" counter form. 99.5% -> error budget 0.5%.
+  - name: jobs
+    description: Background jobs that succeed.
+    objective: 99.5
+    sli:
+      ratio:
+        good: jobs_total{job="fixture",outcome="ok"}
+        total: jobs_total{job="fixture"}
+    alerting:
+      no_data: null

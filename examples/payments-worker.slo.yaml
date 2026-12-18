@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../schema/slo-spec.v1.json
+#
+# An asynchronous queue worker. The SLI counts jobs that succeed ("good"),
+# and the window is 28 days, so the burn rates are recalculated for 28d
+# instead of using the 30d defaults:
+#   burn rate = share of budget allowed to burn * SLO window / long window
+#   page:   2% in 1h  -> 0.02 * 672h / 1h  = 13.44
+#           5% in 6h  -> 0.05 * 672h / 6h  = 5.6
+#   ticket: 10% in 1d -> 0.10 * 28d / 1d   = 2.8
+#           10% in 3d -> 0.10 * 28d / 3d   = 0.93
+apiVersion: slo-as-code/v1
+service: payments-worker
+labels:
+  team: payments
+slos:
+  - name: job-success
+    description: Payment jobs that finish successfully, retries included.
+    objective: 99.5
+    window: 28d
+    sli:
+      ratio:
+        good: jobs_processed_total{service="payments-worker",outcome="success"}
+        total: jobs_processed_total{service="payments-worker"}
+    alerting:
+      labels:
+        team: payments
+      annotations:
+        runbook_url: https://runbooks.example.com/payments-worker/job-success
+      burn_alerts:
+        - severity: page
+          windows:
+            - { long: 1h, short: 5m, burn_rate: 13.44 }
+            - { long: 6h, short: 30m, burn_rate: 5.6 }
+        - severity: ticket
+          for: 5m
+          windows:
+            - { long: 1d, short: 2h, burn_rate: 2.8 }
+            - { long: 3d, short: 6h, burn_rate: 0.93 }
+      no_data:
+        for: 15m
+        severity: page
