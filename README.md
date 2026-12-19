@@ -194,7 +194,7 @@ docker run --rm -v "$PWD:/work" slo-as-code generate examples --out generated
 ```
 
 The image is multi-stage, runs as UID 65532, and contains only the venv on a
-digest-pinned `python:3.14-slim`. Tagged releases are pushed to
+digest-pinned `python:3.15-slim`. Tagged releases are pushed to
 `ghcr.io/aleem8088/slo-as-code` by [`release.yml`](.github/workflows/release.yml)
 with an SBOM and a build provenance attestation.
 
