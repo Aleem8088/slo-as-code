@@ -12,6 +12,11 @@ it is over.
 I built it from scratch. Every service, metric and number in `examples/` is
 sample data, and the compose demo runs on synthetic traffic.
 
+![How slo-as-code works: animated data flow](docs/img/how-it-works.svg)
+
+[Read the full write-up](docs/blog.md) for a step-by-step walkthrough. A GIF of
+the same animation for sharing is in [`docs/img/how-it-works.gif`](docs/img/how-it-works.gif).
+
 ## The problem
 
 Burn-rate alerts are the right way to alert on SLOs, but writing them by hand
